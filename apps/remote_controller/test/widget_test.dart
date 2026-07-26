@@ -11,8 +11,22 @@ import 'package:remote_controller/domain/models/input_device.dart';
 import 'package:remote_controller/domain/models/lan_session.dart';
 import 'package:remote_controller/domain/models/loopback_diagnostic.dart';
 import 'package:remote_controller/domain/models/virtual_controller.dart';
+import 'package:remote_controller/ui/features/home/views/home_view.dart';
 
 void main() {
+  testWidgets('uses compact navigation in a narrow desktop window', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(720, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(RemoteControllerApp(coreRepository: _FakeCoreRepository()));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('掌机客户端'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('lan-server-address')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows healthy native core and both roles', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -20,9 +34,23 @@ void main() {
     await tester.pumpWidget(RemoteControllerApp(coreRepository: _FakeCoreRepository()));
     await tester.pump();
 
-    expect(find.text('Windows 原生核心已加载 · ABI 1'), findsOneWidget);
+    expect(find.text('核心已就绪'), findsOneWidget);
     expect(find.text('掌机客户端'), findsOneWidget);
     expect(find.text('电脑服务端'), findsOneWidget);
+    expect(find.byKey(const Key('window-minimize')), findsOneWidget);
+    expect(find.byKey(const Key('window-maximize')), findsOneWidget);
+    expect(find.byKey(const Key('window-close')), findsOneWidget);
+    expect(
+      Theme.of(tester.element(find.byType(HomeView))).textTheme.bodyMedium?.fontFamily,
+      'MiSans',
+    );
+
+    final panelHeights = [
+      tester.getSize(find.byKey(const Key('dashboard-link-panel'))).height,
+      tester.getSize(find.byKey(const Key('dashboard-security-panel'))).height,
+      tester.getSize(find.byKey(const Key('dashboard-device-panel'))).height,
+    ];
+    expect(panelHeights.toSet(), hasLength(1));
   });
 
   testWidgets('selects server role and returns to role selection', (tester) async {
@@ -72,7 +100,10 @@ void main() {
     await tester.tap(find.byKey(const Key('client-role')));
     await tester.pumpAndSettle();
 
-    expect(find.text('SDL 3.4.12 · 原生 250 Hz 采样，界面仅显示 10 Hz 快照'), findsOneWidget);
+    expect(
+      find.text('SDL 3.4.12 · 原生 250 Hz 采样，界面默认显示 1 Hz 省电快照'),
+      findsOneWidget,
+    );
     expect(find.text('ROG Ally X'), findsOneWidget);
     expect(find.textContaining('VID 0B05 · PID 1B4C'), findsOneWidget);
 
@@ -216,6 +247,29 @@ void main() {
     expect(repository.lastServerAddress, '192.168.1.20');
     expect(find.byKey(const Key('stop-lan-client')), findsOneWidget);
     expect(find.textContaining('发送 640'), findsOneWidget);
+  });
+
+  testWidgets('power saving mode hides realtime session parameters', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      RemoteControllerApp(coreRepository: _FakeCoreRepository()),
+    );
+    await tester.tap(find.text('连接会话'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('power-saving-details-paused')), findsOneWidget);
+    expect(find.textContaining('1 Hz 省电快照'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('power-saving-toggle')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('power-saving-details-paused')), findsNothing);
+    expect(find.textContaining('10 Hz 快照'), findsOneWidget);
+    expect(find.text('震动回传'), findsOneWidget);
   });
 }
 

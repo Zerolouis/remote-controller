@@ -11,6 +11,7 @@ This repository contains original compatibility-oriented implementation plus sma
 | nefarius/ViGEmBus | 1.22.0 / `v1.22.0` | BSD-3-Clause | External virtual gamepad driver; downloaded from the official release only after explicit user action, never bundled |
 | libsdl-org/SDL | 3.4.12 / `f87239e71e42da91ca317a12eefb82cfbf3393eb` | zlib | Physical controller headers and bundled Windows runtime |
 | Moonlight ENet fork | `aca87840b57f045a1f7f9299e4b1b9b8e2a5e2f1` | MIT | Candidate reliable UDP transport reference |
+| Xiaomi MiSans | User-provided original OTF release | MiSans Font Intellectual Property License Agreement | Unmodified application UI font; not distributed as a standalone font product |
 
 ## Imported or adapted controller-path material
 
@@ -49,5 +50,13 @@ This repository contains original compatibility-oriented implementation plus sma
 - Upstream source revision: `f87239e71e42da91ca317a12eefb82cfbf3393eb`
 - Build behavior: the Native Assets hook verifies the archive, extracts only headers, the target-architecture `SDL3.dll`, and `LICENSE.txt`, then bundles `SDL3.dll` beside the application. A local extracted official SDK can be selected with the `sdl_sdk_path` hook user define.
 - License copy: `third_party/sdl/LICENSE.txt`.
+
+## MiSans UI font
+
+- Copyright/licensor: Xiaomi Technology Co., Ltd.
+- Bundled files: the original, unmodified MiSans Regular, Medium, Demibold, Semibold, and Bold OTF files under `apps/remote_controller/assets/fonts/misans/`.
+- Use: application interface typography only. The files are not modified, subsetted, developed into derivative fonts, rented, sublicensed, gifted, lent, or offered as a standalone font download/product.
+- Required software notice: the application footer states `界面字体 MiSans`.
+- License copy: `third_party/misans/LICENSE.zh-CN.txt`.
 
 Future imported code must record the exact source path, revision, original copyright text, modifications, and destination file here.

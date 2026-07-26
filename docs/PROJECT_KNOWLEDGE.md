@@ -12,7 +12,7 @@ Remote Controller 在同一局域网内把 Windows 掌机的实体手柄状态�
 
 MVP 固定边界：
 
-- 一个 Flutter Windows 可执行程序，通过角色选择运行 Client 或 Server。
+- 一个 Flutter Windows 可执行程序，以统一桌面壳层提供仪表盘、连接会话、掌机客户端、电脑服务端、设备与驱动、链路诊断六个页面；Client/Server 会话仍互斥运行。
 - Client 首要支持 ROG Ally X 内置手柄；已知 USB VID/PID 为 `0x0B05/0x1B4C`，最终仍以 SDL 枚举结果和 Windows 设备实例路径为准。
 - 单客户端、单实体手柄、单虚拟手柄。
 - 可信局域网内提供简易数字配对密钥：Server 启动监听时展示一个 4 位十进制配对码，Client 连接时随目标地址一并输入；配对成功后 Client 保存到本地历史会话，下次可免输入直接连接。配对码只是防止误连的确认码，不提供加密或强身份认证。
@@ -55,6 +55,11 @@ flowchart LR
 ### Flutter 层
 
 - `ui/`：只负责界面、交互和展示状态；采用 View + `ChangeNotifier` ViewModel。
+- `HomeView` 使用与 Penpot `Main` 页面一致的共享桌面壳层：40 px 顶部标题栏、桌面左侧导航轨和六个功能页面；窗口宽度低于 900 px 时切换为可横向滚动的顶部紧凑导航，卡片通过 `LayoutBuilder` 按可用宽度重排。
+- 快照通知只重建当前内容页，标题栏和导航不参与实时刷新；设备扫描使用静态状态提示，避免长时间扫描时由不定进度动画持续驱动 60 FPS 渲染。
+- Debug 构建保留 Flutter `DEBUG` 横幅，避免将 `flutter run` 启动的 Dart VM/JIT/调试服务开销误判为产品性能；性能和内存验收必须使用 `flutter build windows --release` 生成的 `build/windows/x64/runner/Release/remote_controller.exe`。
+- Windows Runner 通过自有平台通道 `remote_controller/window` 隐藏系统非客户区并提供拖动、双击最大化以及最小化/最大化/关闭操作；默认窗口为 1440×810、最小 900×600。窗口控制不依赖第三方 Flutter 插件，避免系统标题栏与原型标题栏重复，也不要求 Windows 开发者模式的符号链接支持。
+- UI 字体固定为原始、未修改的 Xiaomi MiSans OTF（Regular/Medium/Demibold/Semibold/Bold）。应用页脚明确显示“界面字体 MiSans”；字体不得修改、子集化、二次开发或作为独立字体产品再分发，许可副本见 `third_party/misans/LICENSE.zh-CN.txt`。
 - `data/repositories/`：向 ViewModel 提供领域对象，是界面的单一数据入口。
 - `data/services/`：封装 FFI 调用，不承担实时循环。
 - `VigemInstallerService`：在用户触发后下载固定 ViGEmBus 资产、限制大小、校验 SHA-256、维护当前用户临时缓存，并在后台 isolate 请求原生 UAC 启动；View 不直接访问网络或进程 API。
@@ -106,7 +111,7 @@ rc_result rc_select_device(rc_handle* handle, const char* device_id_utf8);
 - `rc_lan_client_start()` / `rc_lan_client_stop()`：原生启动 TCP 握手、SDL worker 和 UDP 完整状态发送；正常 Stop 先停止 SDL，再尽力发送最终中立状态并关闭控制通道。
 - `rc_lan_server_create()` / `rc_lan_server_destroy()`：创建和销毁单客户端 LAN Server opaque handle；配置监听端口和 `10..5000 ms` 输入 watchdog，产品默认 100 ms。
 - `rc_lan_server_start()` / `rc_lan_server_stop()`：创建 ViGEm X360 target，在原生 worker 中等待 TCP Client 并接收 UDP；Stop 和控制通道断开都走安全归零路径。
-- `rc_lan_client_get_snapshot()` / `rc_lan_server_get_snapshot()`：低频返回连接状态、对端地址、收发/丢弃计数、sequence、当前完整状态、归零次数、震动和 Winsock 错误。
+- `rc_lan_client_get_snapshot()` / `rc_lan_server_get_snapshot()`：低频返回连接状态、对端地址、收发/丢弃计数、sequence、当前完整状态、归零次数、震动和 Winsock 错误。Flutter 默认开启省电模式，仅以 1 Hz 读取并渲染摘要；关闭省电模式且打开会话/诊断页时恢复 10 Hz，其他页面为 2 Hz。
 - `rc_session_create_loopback()` / `rc_session_destroy()`：创建和销毁 opaque `rc_session`；超时允许 `10..5000 ms`，产品默认值为 100 ms。
 - `rc_session_start()` / `rc_session_stop()`：严格执行 `created → running → stopped` 生命周期；Stop 幂等并先提交中立状态。
 - `rc_session_submit_state()`：提交完整 16 字节状态、64 位 sequence 和 Client 单调时间戳；相同或倒退 sequence 返回 `RC_RESULT_STALE_SEQUENCE`。
@@ -523,7 +528,7 @@ ViGEmBus 已归档，但在 MVP 的 Windows 兼容性和 Sunshine 验证基础�
 
 当前实现：
 
-- Flutter Windows 工程位于 `apps/remote_controller`，已有 Client/Server 角色选择、原生 ABI 健康状态、本机链路安全自检、SDL 设备列表、原始状态记录、ViGEmBus 状态、本机 SDL → ViGEm 桥接，以及 trusted-LAN Client/Server 配置和 10 Hz 网络统计界面。
+- Flutter Windows 工程位于 `apps/remote_controller`，已按 Penpot `Main` 原型实现统一桌面壳层和六页导航；仪表盘作为初始页，Client/Server 入口分别进入掌机客户端和电脑服务端页面。界面保留原生 ABI 健康状态、本机链路安全自检、SDL 设备列表、原始状态记录、ViGEmBus 状态、本机 SDL → ViGEm 桥接，以及 trusted-LAN Client/Server 配置和 10 Hz 网络统计。
 - 核心包位于 `packages/remote_controller_core`，Native Assets 编译 C++20 Session、SDL input、input capture、loopback transport、`UdpLanTransportBackend`、Client/Server session coordinator、memory virtual controller、ViGEm X360 backend、本机桥接和 C ABI，并把 `SDL3.dll` 打包到应用旁；ViGEmClient 源码静态编入核心 DLL，网络新增系统 `ws2_32` 依赖。
 - `rc_get_*`、`rc_sdl_*`、`rc_input_capture_*`、`rc_vigem_*`、`rc_local_bridge_*`、`rc_lan_*` 与 `rc_session_*` 全部通过 `tool/ffigen.dart` 生成的 `@Native` 绑定接入 Dart，没有手写 FFI 函数或结构。
 - `InputBackend`、`TransportBackend`、`VirtualControllerBackend` C++ 接口已建立；输入隐藏明确不在项目范围。
@@ -606,8 +611,8 @@ B. Flutter data 层（Dart） — **部分完成**
 
 C. ViewModel 与 UI 接线 — **已实现配对密钥部分**
 
-11. ~~掌机客户端·连接目标~~：`HomeView._LanSessionCard` 已加入 `TextFormField`（key `lan-pairing-key`），`HomeViewModel.setPairingKey` 解析 0..9999 整型，`startLanClient` 传递给 repository。
-12. ~~电脑服务端·配对密钥卡~~：`HomeView._LanSessionCard` 服务端分支已展示当前配对码（28pt monospace + 重新生成按钮）；`HomeViewModel` 提供 `serverPairingCode` 和 `refreshServerPairingCode`/`regenerateServerPairingCode` 方法；初始化与启动时自动刷新。
+11. ~~掌机客户端·连接目标~~：`HomeView` 的掌机客户端页已加入地址与配对密钥 `TextFormField`，`HomeViewModel.setPairingKey` 解析 0..9999 整型，`startLanClient` 传递给 repository。
+12. ~~电脑服务端·配对密钥卡~~：`HomeView` 的电脑服务端页已展示当前配对码（28pt monospace + 重新生成按钮）；`HomeViewModel` 提供 `serverPairingCode` 和 `refreshServerPairingCode`/`regenerateServerPairingCode` 方法；初始化与启动时自动刷新。
 13. ~~配对错误处理~~：`HomeView` 服务端/客户端公共错误区已加入 `pairingKeyMismatch` 时红色 `key_off` 提示卡。
 14. 待实现：掌机客户端历史会话列表、点按自动填充、清除历史功能。
 

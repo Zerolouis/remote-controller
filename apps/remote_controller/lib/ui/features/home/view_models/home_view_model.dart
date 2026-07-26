@@ -47,6 +47,8 @@ final class HomeViewModel extends ChangeNotifier {
   LanSessionStatus? _lanSessionStatus;
   Object? _lanSessionError;
   Timer? _lanPollTimer;
+  bool _powerSavingMode = true;
+  bool _realtimeDetailsVisible = false;
 
   CoreInfo? get coreInfo => _coreInfo;
   Object? get coreError => _coreError;
@@ -74,6 +76,16 @@ final class HomeViewModel extends ChangeNotifier {
   bool get lanServerActive => _lanServerActive;
   LanSessionStatus? get lanSessionStatus => _lanSessionStatus;
   Object? get lanSessionError => _lanSessionError;
+  bool get powerSavingMode => _powerSavingMode;
+
+  Duration get _snapshotPollingInterval {
+    if (_powerSavingMode) {
+      return const Duration(seconds: 1);
+    }
+    return _realtimeDetailsVisible
+        ? const Duration(milliseconds: 100)
+        : const Duration(milliseconds: 500);
+  }
 
   void initialize() {
     try {
@@ -203,7 +215,7 @@ final class HomeViewModel extends ChangeNotifier {
       _inputCaptureSnapshot = _coreRepository.getInputCaptureSnapshot();
       _inputError = null;
       _capturePollTimer = Timer.periodic(
-        const Duration(milliseconds: 100),
+        _snapshotPollingInterval,
         (_) => _pollInputCapture(),
       );
     } on Object catch (error) {
@@ -252,7 +264,7 @@ final class HomeViewModel extends ChangeNotifier {
       _localBridgeSnapshot = _coreRepository.getLocalBridgeSnapshot();
       _bridgeError = null;
       _bridgePollTimer = Timer.periodic(
-        const Duration(milliseconds: 100),
+        _snapshotPollingInterval,
         (_) => _pollLocalBridge(),
       );
     } on Object catch (error) {
@@ -392,9 +404,55 @@ final class HomeViewModel extends ChangeNotifier {
   void _startLanPolling() {
     _lanPollTimer?.cancel();
     _lanPollTimer = Timer.periodic(
-      const Duration(milliseconds: 100),
+      _snapshotPollingInterval,
       (_) => _pollLanSession(),
     );
+  }
+
+  void setPowerSavingMode(bool enabled) {
+    if (_powerSavingMode == enabled) {
+      return;
+    }
+    _powerSavingMode = enabled;
+    _restartActivePollingTimers();
+    notifyListeners();
+  }
+
+  void setRealtimeDetailsVisible(bool visible) {
+    if (_realtimeDetailsVisible == visible) {
+      return;
+    }
+    _realtimeDetailsVisible = visible;
+    _restartActivePollingTimers();
+  }
+
+  void _restartActivePollingTimers() {
+    final captureActive = _capturePollTimer?.isActive ?? false;
+    final bridgeActive = _bridgePollTimer?.isActive ?? false;
+    final lanActive = _lanPollTimer?.isActive ?? false;
+
+    _capturePollTimer?.cancel();
+    _bridgePollTimer?.cancel();
+    _lanPollTimer?.cancel();
+
+    if (captureActive) {
+      _capturePollTimer = Timer.periodic(
+        _snapshotPollingInterval,
+        (_) => _pollInputCapture(),
+      );
+    }
+    if (bridgeActive) {
+      _bridgePollTimer = Timer.periodic(
+        _snapshotPollingInterval,
+        (_) => _pollLocalBridge(),
+      );
+    }
+    if (lanActive) {
+      _lanPollTimer = Timer.periodic(
+        _snapshotPollingInterval,
+        (_) => _pollLanSession(),
+      );
+    }
   }
 
   void _pollLanSession() {

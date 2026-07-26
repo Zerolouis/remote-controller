@@ -2,764 +2,1144 @@
 // Copyright (C) 2026 Remote Controller contributors
 
 import 'package:flutter/material.dart';
+import 'package:remote_controller/data/services/window_chrome_service.dart';
 import 'package:remote_controller/domain/models/app_role.dart';
 import 'package:remote_controller/domain/models/input_capture_snapshot.dart';
 import 'package:remote_controller/domain/models/input_device.dart';
 import 'package:remote_controller/domain/models/lan_session.dart';
-import 'package:remote_controller/domain/models/virtual_controller.dart';
 import 'package:remote_controller/ui/features/home/view_models/home_view_model.dart';
 
-class HomeView extends StatelessWidget {
-  const HomeView({super.key, required this.viewModel});
+const _background = Color(0xff191713);
+const _surface = Color(0xff242019);
+const _surfaceLow = Color(0xff1e1b16);
+const _border = Color(0xff43382e);
+const _muted = Color(0xff9d8f82);
+const _text = Color(0xfffff1e6);
+const _accent = Color(0xffe5aaa3);
+const _accentDark = Color(0xff4a312d);
+const _success = Color(0xffb6e43a);
+const _warning = Color(0xffe5b743);
+
+enum _HomePage { dashboard, session, client, server, devices, diagnostics }
+
+class HomeView extends StatefulWidget {
+  const HomeView({
+    super.key,
+    required this.viewModel,
+    required this.windowChromeService,
+  });
 
   final HomeViewModel viewModel;
+  final WindowChromeService windowChromeService;
 
   @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: viewModel,
-      builder: (context, child) {
-        final role = viewModel.selectedRole;
-        return Scaffold(
-          body: SafeArea(
-            child: role == null
-                ? _RoleSelection(viewModel: viewModel)
-                : _RoleDashboard(role: role, viewModel: viewModel),
-          ),
-        );
-      },
-    );
-  }
+  State<HomeView> createState() => _HomeViewState();
 }
 
-class _RoleSelection extends StatelessWidget {
-  const _RoleSelection({required this.viewModel});
+class _HomeViewState extends State<HomeView> {
+  _HomePage _page = _HomePage.dashboard;
 
-  final HomeViewModel viewModel;
+  void _open(_HomePage page) {
+    if (page == _HomePage.client) {
+      widget.viewModel.selectRole(AppRole.client);
+    } else if (page == _HomePage.server) {
+      widget.viewModel.selectRole(AppRole.server);
+    } else if (page == _HomePage.devices) {
+      widget.viewModel.refreshInputDevices();
+    }
+    widget.viewModel.setRealtimeDetailsVisible(
+      page == _HomePage.session || page == _HomePage.diagnostics,
+    );
+    setState(() => _page = page);
+  }
+
+  void _returnToDashboard() {
+    widget.viewModel.setRealtimeDetailsVisible(false);
+    widget.viewModel.clearRole();
+    setState(() => _page = _HomePage.dashboard);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(32),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1040),
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(border: Border.all(color: _border)),
+      child: Scaffold(
+        backgroundColor: _background,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final desktop = constraints.maxWidth >= 900;
+              final content = ListenableBuilder(
+                listenable: widget.viewModel,
+                builder: (context, child) => _content(),
+              );
+              return Column(
+                children: [
+                  _TitleBar(windowChromeService: widget.windowChromeService),
+                  Expanded(
+                    child: desktop
+                        ? Row(
+                            children: [
+                              _NavigationRail(
+                                selected: _page,
+                                onSelected: _open,
+                              ),
+                              const VerticalDivider(
+                                width: 1,
+                                thickness: 1,
+                                color: _border,
+                              ),
+                              Expanded(child: content),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              _CompactNavigation(
+                                selected: _page,
+                                onSelected: _open,
+                              ),
+                              Expanded(child: content),
+                            ],
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _content() => switch (_page) {
+    _HomePage.dashboard => _DashboardPage(
+      viewModel: widget.viewModel,
+      onOpen: _open,
+    ),
+    _HomePage.session => _SessionPage(viewModel: widget.viewModel),
+    _HomePage.client => _ClientPage(
+      viewModel: widget.viewModel,
+      onBack: _returnToDashboard,
+    ),
+    _HomePage.server => _ServerPage(
+      viewModel: widget.viewModel,
+      onBack: _returnToDashboard,
+    ),
+    _HomePage.devices => _DevicesPage(viewModel: widget.viewModel),
+    _HomePage.diagnostics => _DiagnosticsPage(viewModel: widget.viewModel),
+  };
+}
+
+class _TitleBar extends StatelessWidget {
+  const _TitleBar({required this.windowChromeService});
+
+  final WindowChromeService windowChromeService;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 40,
+    decoration: const BoxDecoration(
+      color: _surfaceLow,
+      border: Border(bottom: BorderSide(color: _border)),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onPanStart: (_) => windowChromeService.startDrag(),
+            onDoubleTap: windowChromeService.toggleMaximize,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.gamepad_outlined, color: _accent, size: 19),
+                  SizedBox(width: 9),
+                  Text(
+                    'Remote Controller',
+                    style: TextStyle(color: _text, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(width: 14),
+                  Text(
+                    '可信局域网  ·  手柄桥接',
+                    style: TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        _WindowButton(
+          key: const Key('window-minimize'),
+          icon: Icons.remove,
+          onPressed: windowChromeService.minimize,
+        ),
+        _WindowButton(
+          key: const Key('window-maximize'),
+          icon: Icons.crop_square,
+          onPressed: windowChromeService.toggleMaximize,
+        ),
+        _WindowButton(
+          key: const Key('window-close'),
+          icon: Icons.close,
+          hoverColor: const Color(0xff5b2824),
+          iconColor: _accent,
+          onPressed: windowChromeService.close,
+        ),
+      ],
+    ),
+  );
+}
+
+class _WindowButton extends StatelessWidget {
+  const _WindowButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.hoverColor = _accentDark,
+    this.iconColor = _muted,
+  });
+
+  final IconData icon;
+  final VoidCallback onPressed;
+  final Color hoverColor;
+  final Color iconColor;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 46,
+    height: 40,
+    child: IconButton(
+      padding: EdgeInsets.zero,
+      hoverColor: hoverColor,
+      highlightColor: hoverColor,
+      splashRadius: 22,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 17, color: iconColor),
+    ),
+  );
+}
+
+class _NavigationRail extends StatelessWidget {
+  const _NavigationRail({required this.selected, required this.onSelected});
+
+  final _HomePage selected;
+  final ValueChanged<_HomePage> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 76,
+    color: _surfaceLow,
+    child: Column(
+      children: [
+        const SizedBox(height: 12),
+        for (final item in _navItems)
+          _RailItem(
+            item: item,
+            selected: selected == item.page,
+            onTap: () => onSelected(item.page),
+          ),
+        const Spacer(),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 14),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('•', style: TextStyle(color: _success, fontSize: 18)),
+              Text('v0.4.0', style: TextStyle(color: _muted, fontSize: 9)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _RailItem extends StatelessWidget {
+  const _RailItem({required this.item, required this.selected, required this.onTap});
+
+  final _NavItemData item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    child: Material(
+      color: selected ? _accentDark : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          height: 56,
+          width: 60,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(item.icon, size: 22, color: selected ? _accent : _muted),
+              const SizedBox(height: 4),
               Text(
-                'REMOTE CONTROLLER',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.primary,
-                  letterSpacing: 2.4,
-                  fontWeight: FontWeight.w700,
+                item.label,
+                style: TextStyle(
+                  color: selected ? _accent : _muted,
+                  fontSize: 10,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
                 ),
               ),
-              const SizedBox(height: 12),
-              Text('让掌机手柄只出现在你的电脑上', style: theme.textTheme.headlineLarge),
-              const SizedBox(height: 12),
-              Text(
-                '选择这台设备的角色。首个版本聚焦单客户端、单手柄和低延迟局域网传输。',
-                style: theme.textTheme.bodyLarge?.copyWith(color: Colors.white70),
-              ),
-              const SizedBox(height: 28),
-              _CoreStatus(viewModel: viewModel),
-              const SizedBox(height: 28),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _CompactNavigation extends StatelessWidget {
+  const _CompactNavigation({required this.selected, required this.onSelected});
+
+  final _HomePage selected;
+  final ValueChanged<_HomePage> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 58,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      children: [
+        for (final item in _navItems)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: _PillButton(
+              icon: item.icon,
+              label: item.label,
+              selected: selected == item.page,
+              onPressed: () => onSelected(item.page),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+const _navItems = [
+  _NavItemData(_HomePage.dashboard, Icons.speed_outlined, '仪表盘'),
+  _NavItemData(_HomePage.session, Icons.link, '连接会话'),
+  _NavItemData(_HomePage.client, Icons.sports_esports_outlined, '掌机客户端'),
+  _NavItemData(_HomePage.server, Icons.dns_outlined, '电脑服务端'),
+  _NavItemData(_HomePage.devices, Icons.memory_outlined, '设备与驱动'),
+  _NavItemData(_HomePage.diagnostics, Icons.monitor_heart_outlined, '链路诊断'),
+];
+
+class _NavItemData {
+  const _NavItemData(this.page, this.icon, this.label);
+
+  final _HomePage page;
+  final IconData icon;
+  final String label;
+}
+
+class _PageFrame extends StatelessWidget {
+  const _PageFrame({
+    required this.title,
+    required this.subtitle,
+    required this.children,
+    this.trailing,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(28, 30, 28, 22),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1308),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 12,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: _text,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(subtitle, style: const TextStyle(color: _muted, fontSize: 12)),
+                    ),
+                  ],
+                ),
+                ?trailing,
+              ],
+            ),
+            const SizedBox(height: 28),
+            ...children,
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _DashboardPage extends StatelessWidget {
+  const _DashboardPage({required this.viewModel, required this.onOpen});
+
+  final HomeViewModel viewModel;
+  final ValueChanged<_HomePage> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final coreHealthy = viewModel.coreInfo?.abiVersion == 1;
+    final status = viewModel.lanSessionStatus;
+    final device = viewModel.inputDevices.firstOrNull;
+    return _PageFrame(
+      title: '仪表盘',
+      subtitle: '系统总览  ·  低频快照',
+      trailing: _StatusBadge(
+        label: coreHealthy ? '核心已就绪' : '核心异常',
+        positive: coreHealthy,
+        icon: coreHealthy ? Icons.check_circle_outline : Icons.error_outline,
+      ),
+      children: [
+        _Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _PanelHeader(title: '当前会话', badge: '待命'),
+              const Divider(color: _border, height: 28),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final cards = [
-                    _RoleCard(
-                      key: const Key('client-role'),
-                      role: AppRole.client,
-                      icon: Icons.sports_esports_rounded,
-                      onTap: () => viewModel.selectRole(AppRole.client),
-                    ),
-                    _RoleCard(
-                      key: const Key('server-role'),
-                      role: AppRole.server,
-                      icon: Icons.desktop_windows_rounded,
-                      onTap: () => viewModel.selectRole(AppRole.server),
-                    ),
-                  ];
-                  if (constraints.maxWidth >= 760) {
+                  final summary = Wrap(
+                    spacing: 42,
+                    runSpacing: 16,
+                    children: [
+                      _Metric(label: '当前角色', value: viewModel.selectedRole?.title ?? '未选择'),
+                      _Metric(label: '连接状态', value: status?.connected == true ? '已连接' : '未连接'),
+                      _Metric(
+                        label: '对端 IPv4',
+                        value: status?.peerAddress.isNotEmpty == true ? status!.peerAddress : '—',
+                      ),
+                      _Metric(label: '会话持续时间', value: status == null ? '—' : '运行中'),
+                    ],
+                  );
+                  final actions = Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _PrimaryButton(
+                        key: const Key('server-role'),
+                        icon: Icons.dns_outlined,
+                        label: '开始监听',
+                        onPressed: () => onOpen(_HomePage.server),
+                      ),
+                      _SecondaryButton(
+                        key: const Key('client-role'),
+                        icon: Icons.link,
+                        label: '开始连接',
+                        onPressed: () => onOpen(_HomePage.client),
+                      ),
+                    ],
+                  );
+                  if (constraints.maxWidth >= 920) {
                     return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: cards.first),
-                        const SizedBox(width: 20),
-                        Expanded(child: cards.last),
+                        Expanded(child: summary),
+                        actions,
                       ],
                     );
                   }
                   return Column(
-                    children: [cards.first, const SizedBox(height: 16), cards.last],
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [summary, const SizedBox(height: 20), actions],
                   );
                 },
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _CoreStatus extends StatelessWidget {
-  const _CoreStatus({required this.viewModel});
-
-  final HomeViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final info = viewModel.coreInfo;
-    final healthy = info != null && info.abiVersion == 1;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: healthy ? const Color(0xff0b2925) : const Color(0xff35191d),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: healthy ? const Color(0xff2dd4bf) : const Color(0xfffb7185),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
+        const SizedBox(height: 16),
+        _AdaptiveColumns(
+          minColumnWidth: 300,
+          rowHeight: 252,
           children: [
-            Icon(
-              healthy ? Icons.check_circle_rounded : Icons.error_rounded,
-              color: healthy ? const Color(0xff5eead4) : const Color(0xffff8fa3),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                healthy ? 'Windows 原生核心已加载 · ABI ${info.abiVersion}' : 'Windows 原生核心未就绪',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RoleCard extends StatelessWidget {
-  const _RoleCard({super.key, required this.role, required this.icon, required this.onTap});
-
-  final AppRole role;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, size: 42, color: theme.colorScheme.primary),
-              const SizedBox(height: 24),
-              Text(role.title, style: theme.textTheme.headlineSmall),
-              const SizedBox(height: 10),
-              Text(
-                role.description,
-                style: theme.textTheme.bodyLarge?.copyWith(color: Colors.white70, height: 1.5),
-              ),
-              const SizedBox(height: 24),
-              Row(
+            _Panel(
+              key: const Key('dashboard-link-panel'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('选择', style: TextStyle(color: theme.colorScheme.primary)),
-                  const SizedBox(width: 8),
-                  Icon(Icons.arrow_forward_rounded, color: theme.colorScheme.primary),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RoleDashboard extends StatelessWidget {
-  const _RoleDashboard({required this.role, required this.viewModel});
-
-  final AppRole role;
-  final HomeViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final isClient = role == AppRole.client;
-    final steps = isClient
-        ? const [
-            ('1', '选择手柄', 'SDL 3 已接入；先确认设备身份和原始数值范围。'),
-            ('2', '填写电脑地址', '输入同一局域网内电脑的 IPv4 地址或主机名。'),
-            ('3', '开始传输', '选择手柄并启动完整状态与震动双向链路。'),
-          ]
-        : const [
-            ('1', '检查驱动', '检测 ViGEmBus；缺失时只提供官方安装入口。'),
-            ('2', '启动监听', '在 TCP/UDP 26760 等待单个可信局域网客户端。'),
-            ('3', '创建手柄', '收到输入后创建单个虚拟 Xbox 360 手柄。'),
-          ];
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(32),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextButton.icon(
-                key: const Key('back-to-roles'),
-                onPressed: viewModel.clearRole,
-                icon: const Icon(Icons.arrow_back_rounded),
-                label: const Text('切换角色'),
-              ),
-              const SizedBox(height: 16),
-              Text(role.title, style: Theme.of(context).textTheme.headlineLarge),
-              const SizedBox(height: 8),
-              Text(
-                isClient ? 'SDL 3 读取、本机桥接和可信局域网发送已就绪。' : 'ViGEm 虚拟 Xbox 360 后端和可信局域网接收已就绪。',
-              ),
-              if (isClient) ...[
-                const SizedBox(height: 20),
-                _InputDeviceCard(viewModel: viewModel),
-              ] else ...[
-                const SizedBox(height: 20),
-                _VirtualControllerCard(viewModel: viewModel),
-              ],
-              const SizedBox(height: 20),
-              _LanSessionCard(isClient: isClient, viewModel: viewModel),
-              const SizedBox(height: 20),
-              _LoopbackDiagnosticCard(viewModel: viewModel),
-              const SizedBox(height: 28),
-              for (final step in steps) ...[
-                _SetupStep(number: step.$1, title: step.$2, description: step.$3),
-                const SizedBox(height: 14),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _InputDeviceCard extends StatelessWidget {
-  const _InputDeviceCard({required this.viewModel});
-
-  final HomeViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final runtime = viewModel.inputRuntime;
-    final devices = viewModel.inputDevices;
-    final error = viewModel.inputError;
-    final loading = viewModel.isLoadingInputDevices;
-    final capture = viewModel.inputCaptureSnapshot;
-    final bridge = viewModel.localBridgeSnapshot;
-    final vigem = viewModel.virtualControllerRuntime;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.sports_esports_rounded),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'SDL 实体手柄',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const Key('refresh-input-devices'),
-                  onPressed:
-                      loading ||
-                          viewModel.capturedDeviceId != null ||
-                          viewModel.bridgedDeviceId != null
-                      ? null
-                      : viewModel.refreshInputDevices,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('重新扫描'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              vigem == null
-                  ? 'ViGEmBus 状态未知'
-                  : vigem.available
-                  ? 'ViGEmBus 可用 · 可创建单个虚拟 Xbox 360 手柄并接收震动'
-                  : 'ViGEmBus 不可用：${vigem.error}',
-              key: const Key('vigem-runtime-status'),
-              style: TextStyle(
-                color: vigem?.available == true ? const Color(0xff5eead4) : const Color(0xffff8fa3),
-              ),
-            ),
-            _VigemInstallerControls(
-              viewModel: viewModel,
-              keyPrefix: 'client',
-            ),
-            const SizedBox(height: 8),
-            Text(
-              runtime == null
-                  ? 'SDL 状态未知'
-                  : runtime.available
-                  ? 'SDL ${runtime.version} · 原生 250 Hz 采样，界面仅显示 10 Hz 快照'
-                  : 'SDL 不可用：${runtime.error}',
-              key: const Key('sdl-runtime-status'),
-              style: TextStyle(
-                color: runtime?.available == true
-                    ? const Color(0xff5eead4)
-                    : const Color(0xffff8fa3),
-              ),
-            ),
-            if (loading) ...[
-              const SizedBox(height: 16),
-              const LinearProgressIndicator(),
-            ] else if (error != null) ...[
-              const SizedBox(height: 14),
-              Text('手柄读取错误：$error', style: const TextStyle(color: Color(0xffff8fa3))),
-            ] else if (devices.isEmpty) ...[
-              const SizedBox(height: 14),
-              const Text('未检测到 SDL 标准手柄。请确认掌机处于手柄模式后重新扫描。'),
-            ] else ...[
-              const SizedBox(height: 14),
-              for (final device in devices) ...[
-                _InputDeviceTile(device: device, viewModel: viewModel),
-                if (device != devices.last) const SizedBox(height: 10),
-              ],
-            ],
-            if (capture != null) ...[
-              const SizedBox(height: 14),
-              _RawCapturePanel(snapshot: capture),
-            ],
-            if (viewModel.bridgeError != null) ...[
-              const SizedBox(height: 14),
-              Text(
-                '本机桥接错误：${viewModel.bridgeError}',
-                style: const TextStyle(color: Color(0xffff8fa3)),
-              ),
-            ],
-            if (bridge != null) ...[
-              const SizedBox(height: 14),
-              _LocalBridgePanel(snapshot: bridge),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InputDeviceTile extends StatelessWidget {
-  const _InputDeviceTile({required this.device, required this.viewModel});
-
-  final InputDevice device;
-  final HomeViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final captureActive = viewModel.capturedDeviceId == device.instanceId;
-    final bridgeActive = viewModel.bridgedDeviceId == device.instanceId;
-    final lanActive = viewModel.lanClientDeviceId == device.instanceId;
-    final active = captureActive || bridgeActive || lanActive;
-    final anotherActive =
-        (viewModel.capturedDeviceId != null && !captureActive) ||
-        (viewModel.bridgedDeviceId != null && !bridgeActive) ||
-        (viewModel.lanClientDeviceId != null && !lanActive);
-    return DecoratedBox(
-      key: Key('input-device-${device.instanceId}'),
-      decoration: BoxDecoration(
-        color: const Color(0xff0b1220),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: active ? Theme.of(context).colorScheme.primary : Colors.white12,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const _PanelHeader(title: '链路状态'),
+                  const SizedBox(height: 22),
+                  _Sparkline(active: status?.connected == true),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 28,
+                    runSpacing: 10,
                     children: [
-                      Text(device.name, style: Theme.of(context).textTheme.titleSmall),
-                      const SizedBox(height: 4),
-                      Text(
-                        'VID ${_hex(device.vendorId, 4)} · PID ${_hex(device.productId, 4)} · '
-                        '实例 ${device.instanceId}',
-                        style: const TextStyle(color: Colors.white60),
+                      _Metric(label: '发送', value: '${status?.sentPacketCount ?? 0}'),
+                      _Metric(label: '接收', value: '${status?.receivedPacketCount ?? 0}'),
+                      _Metric(
+                        label: '丢弃包',
+                        value: '${status?.droppedPacketCount ?? 0}',
+                        warning: true,
                       ),
+                      const _Metric(label: '输入包速率', value: '低频快照'),
                     ],
                   ),
-                ),
-                if (device.isRogAllyX)
-                  const Chip(
-                    avatar: Icon(Icons.verified_rounded, size: 16),
-                    label: Text('ROG Ally X'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _CapabilityChip(
-                  label: device.supportsAnalogTriggers ? '模拟扳机' : '扳机能力未知',
-                ),
-                _CapabilityChip(label: device.supportsRumble ? '支持震动' : '震动能力未知'),
-                _CapabilityChip(
-                  label: '按键 0x${_hex(device.supportedButtons, 8)}',
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text('GUID ${device.guid}', style: const TextStyle(color: Colors.white60)),
-            if (device.path.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              SelectableText(
-                device.path,
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ],
               ),
-            ],
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                OutlinedButton.icon(
-                  key: Key(
-                    captureActive ? 'stop-input-capture' : 'capture-device-${device.instanceId}',
+            ),
+            const _Panel(
+              key: Key('dashboard-security-panel'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _PanelHeader(title: '安全状态'),
+                  SizedBox(height: 18),
+                  _StatusBadge(label: '可信 LAN · 未加密', positive: false, icon: Icons.shield_outlined),
+                  SizedBox(height: 14),
+                  Text(
+                    '不加密，仅 4 位配对码防止误连；仅适用于受信任的家庭或个人局域网。',
+                    style: TextStyle(color: _muted, height: 1.55),
                   ),
-                  onPressed: anotherActive || bridgeActive || lanActive
-                      ? null
-                      : captureActive
-                      ? viewModel.stopInputCapture
-                      : () => viewModel.startInputCapture(device),
-                  icon: Icon(
-                    captureActive ? Icons.stop_rounded : Icons.monitor_heart_rounded,
+                ],
+              ),
+            ),
+            _Panel(
+              key: const Key('dashboard-device-panel'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _PanelHeader(title: '实体手柄', badge: device == null ? '未扫描' : '已连接'),
+                  const SizedBox(height: 16),
+                  Text(
+                    device?.name ?? '尚未选择实体手柄',
+                    style: const TextStyle(color: _text, fontWeight: FontWeight.w700),
                   ),
-                  label: Text(captureActive ? '停止原始值记录' : '记录原始值'),
-                ),
-                FilledButton.tonalIcon(
-                  key: Key(
-                    bridgeActive ? 'stop-local-bridge' : 'bridge-device-${device.instanceId}',
+                  const SizedBox(height: 12),
+                  _Metric(label: '采样频率', value: device == null ? '—' : '≈ 250 Hz'),
+                  const SizedBox(height: 10),
+                  Text(
+                    device?.path ?? '打开“设备与驱动”页面扫描设备',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _muted, fontSize: 11),
                   ),
-                  onPressed:
-                      anotherActive ||
-                          captureActive ||
-                          lanActive ||
-                          viewModel.virtualControllerRuntime?.available != true
-                      ? null
-                      : bridgeActive
-                      ? viewModel.stopLocalBridge
-                      : () => viewModel.startLocalBridge(device),
-                  icon: Icon(
-                    bridgeActive ? Icons.stop_rounded : Icons.cable_rounded,
-                  ),
-                  label: Text(bridgeActive ? '停止本机桥接' : '桥接到虚拟 X360'),
-                ),
-                FilledButton.icon(
-                  key: Key(
-                    lanActive ? 'stop-lan-client' : 'lan-client-device-${device.instanceId}',
-                  ),
-                  onPressed: anotherActive || captureActive || bridgeActive
-                      ? null
-                      : lanActive
-                      ? viewModel.stopLanClient
-                      : () => viewModel.startLanClient(device),
-                  icon: Icon(
-                    lanActive ? Icons.stop_rounded : Icons.wifi_tethering_rounded,
-                  ),
-                  label: Text(lanActive ? '停止局域网发送' : '发送到电脑'),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
-      ),
+        const SizedBox(height: 16),
+        _AdaptiveColumns(
+          minColumnWidth: 400,
+          rowHeight: 218,
+          children: [
+            _VirtualControllerSummary(viewModel: viewModel),
+            _SafetySummary(viewModel: viewModel),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _FooterStatus(viewModel: viewModel),
+      ],
     );
   }
 }
 
-class _LanSessionCard extends StatelessWidget {
-  const _LanSessionCard({
-    required this.isClient,
-    required this.viewModel,
-  });
+class _SessionPage extends StatelessWidget {
+  const _SessionPage({required this.viewModel});
 
-  final bool isClient;
   final HomeViewModel viewModel;
 
   @override
   Widget build(BuildContext context) {
     final status = viewModel.lanSessionStatus;
-    final active = isClient ? viewModel.lanClientDeviceId != null : viewModel.lanServerActive;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.lan_rounded,
-                  color: status?.connected == true
-                      ? const Color(0xff5eead4)
-                      : const Color(0xfffbbf24),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '局域网 Client–Server 链路',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                const Chip(label: Text('可信 LAN · 未加密')),
-              ],
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'TCP 26760 负责握手、心跳、停止和震动；UDP 26760 发送 64 字节完整状态。'
-              '当前没有配对或 AEAD，只支持用户信任的家庭或个人局域网。',
-              style: TextStyle(color: Color(0xfffde68a)),
-            ),
-            const SizedBox(height: 14),
-            if (isClient) ...[
-              TextFormField(
-                key: const Key('lan-server-address'),
-                initialValue: viewModel.serverAddress,
-                enabled: !active,
-                onChanged: viewModel.setServerAddress,
-                decoration: const InputDecoration(
-                  labelText: '电脑 IPv4 地址或主机名',
-                  hintText: '例如 192.168.1.20',
-                  prefixIcon: Icon(Icons.dns_rounded),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                key: const Key('lan-pairing-key'),
-                initialValue: viewModel.pairingKey == 0 ? '' : viewModel.pairingKey.toString().padLeft(4, '0'),
-                enabled: !active,
-                onChanged: viewModel.setPairingKey,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                decoration: const InputDecoration(
-                  labelText: '配对密钥（4 位数字）',
-                  hintText: '留空表示不配对',
-                  prefixIcon: Icon(Icons.vpn_key_rounded),
-                  border: OutlineInputBorder(),
-                  counterText: '',
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                active ? '已使用所选手柄启动发送；请在设备卡片中停止。' : '填写电脑地址后，在上方目标手柄卡片点击“发送到电脑”。',
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ] else ...[
-              FilledButton.icon(
-                key: Key(active ? 'stop-lan-server' : 'start-lan-server'),
-                onPressed: viewModel.virtualControllerRuntime?.available != true
-                    ? null
-                    : active
-                    ? viewModel.stopLanServer
-                    : viewModel.startLanServer,
-                icon: Icon(
-                  active ? Icons.stop_rounded : Icons.power_settings_new_rounded,
-                ),
-                label: Text(active ? '停止局域网服务' : '监听 TCP/UDP 26760'),
-              ),
-              const SizedBox(height: 10),
-              if (viewModel.serverPairingCode != null) ...[
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xff0b1220),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xff2dd4bf)),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.vpn_key_rounded, color: Color(0xff5eead4)),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('配对密钥', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                              const SizedBox(height: 4),
-                              Text(
-                                viewModel.serverPairingCode!,
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: 'Consolas',
-                                  color: Color(0xff5eead4),
-                                  letterSpacing: 8,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: active ? viewModel.regenerateServerPairingCode : null,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('重新生成'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-              ],
-              const Text(
-                '首次监听时 Windows 防火墙可能要求允许专用网络访问。服务端一次只接受一个客户端。',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ],
-            if (viewModel.lanSessionError != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                '局域网会话错误：${viewModel.lanSessionError}',
-                key: const Key('lan-session-error'),
-                style: const TextStyle(color: Color(0xffff8fa3)),
-              ),
-            ],
-            if (status?.pairingKeyMismatch == true) ...[
-              const SizedBox(height: 12),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color(0xff35191d),
-                  borderRadius: BorderRadius.all(Radius.circular(10)),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.key_off_rounded, color: Color(0xffff8fa3)),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '配对密钥不匹配，服务端拒绝了连接。请确认密钥后重试。',
-                          style: TextStyle(color: Color(0xffff8fa3)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            if (status != null) ...[
-              const SizedBox(height: 14),
-              _LanStatusPanel(status: status, isClient: isClient),
-            ],
-          ],
-        ),
+    return _PageFrame(
+      title: '连接会话',
+      subtitle: viewModel.powerSavingMode ? '活动会话摘要  ·  1 Hz 省电快照' : '活动会话的实时状态  ·  10 Hz 快照',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('省电模式', style: TextStyle(color: _muted, fontSize: 12)),
+          const SizedBox(width: 8),
+          Switch(
+            key: const Key('power-saving-toggle'),
+            value: viewModel.powerSavingMode,
+            onChanged: viewModel.setPowerSavingMode,
+          ),
+          const SizedBox(width: 12),
+          _StatusBadge(
+            label: status?.connected == true ? '已连接' : '未连接',
+            positive: status?.connected == true,
+          ),
+        ],
       ),
+      children: [
+        _Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PanelHeader(title: '会话链路', badge: status?.connected == true ? '已连接' : '待命'),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 54,
+                runSpacing: 18,
+                children: [
+                  _Metric(label: '发送包数', value: '${status?.sentPacketCount ?? 0}'),
+                  _Metric(label: '接收包数', value: '${status?.receivedPacketCount ?? 0}'),
+                  _Metric(label: '丢弃包', value: '${status?.droppedPacketCount ?? 0}', warning: true),
+                  _Metric(
+                    label: '最新 sequence',
+                    value: status == null ? '—' : '#${status.latestSequence}',
+                  ),
+                  const _Metric(label: '心跳', value: '100 ms', positive: true),
+                  const _Metric(label: '输入包速率', value: '低频快照'),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _Sparkline(active: status?.connected == true),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (viewModel.powerSavingMode)
+          const _Panel(
+            key: Key('power-saving-details-paused'),
+            child: _Notice(
+              text: '已暂停渲染原始手柄与震动参数；连接、输入传输和 100 ms 安全看门狗仍在原生后台线程正常运行。',
+            ),
+          )
+        else
+          _AdaptiveColumns(
+            minColumnWidth: 460,
+            children: [
+              _RawInputPanel(snapshot: _sessionSnapshot(status)),
+              _RumblePanel(status: status),
+            ],
+          ),
+        const SizedBox(height: 16),
+        _SafetySummary(viewModel: viewModel),
+      ],
     );
   }
 }
 
-class _LanStatusPanel extends StatelessWidget {
-  const _LanStatusPanel({required this.status, required this.isClient});
+class _ClientPage extends StatelessWidget {
+  const _ClientPage({required this.viewModel, required this.onBack});
 
-  final LanSessionStatus status;
-  final bool isClient;
+  final HomeViewModel viewModel;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) => _PageFrame(
+    title: '掌机客户端',
+    subtitle: '配置连接目标、配对密钥并选择实体手柄',
+    trailing: _BackButton(onPressed: onBack),
+    children: [
+      _AdaptiveColumns(
+        minColumnWidth: 500,
+        children: [
+          _ClientConnectionPanel(viewModel: viewModel),
+          _DevicePanel(viewModel: viewModel, detailed: true),
+        ],
+      ),
+      const SizedBox(height: 16),
+      _DiagnosticSummary(viewModel: viewModel),
+    ],
+  );
+}
+
+class _ServerPage extends StatelessWidget {
+  const _ServerPage({required this.viewModel, required this.onBack});
+
+  final HomeViewModel viewModel;
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
-    final connectionLabel = status.connected
-        ? '已连接 ${status.peerAddress}'
-        : status.state == 'running'
-        ? (isClient ? '正在连接电脑…' : '正在等待客户端…')
-        : status.state;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xff071a19),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: status.connected ? const Color(0xff2dd4bf) : const Color(0xfffbbf24),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final status = viewModel.lanSessionStatus;
+    return _PageFrame(
+      title: '电脑服务端',
+      subtitle: '接收可信局域网手柄输入并输出为虚拟 Xbox 360 手柄',
+      trailing: _BackButton(onPressed: onBack),
+      children: [
+        _AdaptiveColumns(
+          minColumnWidth: 500,
           children: [
-            Text(
-              connectionLabel,
-              key: const Key('lan-session-status'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '发送 ${status.sentPacketCount} · 接收 ${status.receivedPacketCount} · '
-              '丢弃 ${status.droppedPacketCount} · 序列 ${status.latestSequence} · '
-              '安全归零 ${status.neutralizationCount}',
-              style: const TextStyle(fontFamily: 'Consolas'),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _RawMetric(
-                  label: 'Buttons',
-                  value: '0x${_hex(status.buttonFlags, 8)}',
-                ),
-                _RawMetric(label: 'LT', value: '${status.leftTrigger}'),
-                _RawMetric(label: 'RT', value: '${status.rightTrigger}'),
-                _RawMetric(label: 'LX', value: '${status.leftStickX}'),
-                _RawMetric(label: 'LY', value: '${status.leftStickY}'),
-                _RawMetric(label: 'RX', value: '${status.rightStickX}'),
-                _RawMetric(label: 'RY', value: '${status.rightStickY}'),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '震动 ${status.rumbleCount} 次 · '
-              '低频 ${status.lowFrequencyMotor} · 高频 ${status.highFrequencyMotor}',
-              style: const TextStyle(fontFamily: 'Consolas'),
-            ),
-            if (status.error.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                '${status.error} (Winsock ${status.lastError})',
-                style: const TextStyle(color: Color(0xffff8fa3)),
+            _ServerPairingPanel(viewModel: viewModel),
+            _Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PanelHeader(
+                    title: '服务会话',
+                    badge: viewModel.lanServerActive ? '1 个客户端已连接' : '待命',
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 42,
+                    runSpacing: 16,
+                    children: [
+                      const _Metric(label: '监听端口', value: '26760'),
+                      _Metric(
+                        label: '掌机 IP',
+                        value: status?.peerAddress.isNotEmpty == true ? status!.peerAddress : '—',
+                      ),
+                      _Metric(
+                        label: '心跳状态',
+                        value: status?.connected == true ? '正常' : '待命',
+                        positive: status?.connected == true,
+                      ),
+                    ],
+                  ),
+                  if (status?.connected == true) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      '已连接 ${status!.peerAddress} · 接收 ${status.receivedPacketCount}',
+                      style: const TextStyle(color: _success, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: viewModel.lanServerActive
+                        ? _DangerButton(
+                            key: const Key('stop-lan-server'),
+                            label: '停止服务',
+                            onPressed: viewModel.stopLanServer,
+                          )
+                        : _PrimaryButton(
+                            key: const Key('start-lan-server'),
+                            icon: Icons.play_arrow,
+                            label: '启动监听',
+                            onPressed: viewModel.virtualControllerRuntime?.available == true
+                                ? viewModel.startLanServer
+                                : null,
+                          ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
+        const SizedBox(height: 16),
+        _AdaptiveColumns(
+          minColumnWidth: 500,
+          children: [
+            _VirtualControllerPanel(viewModel: viewModel),
+            _SafetySummary(viewModel: viewModel),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _RumblePanel(status: status),
+      ],
+    );
+  }
+}
+
+class _DevicesPage extends StatelessWidget {
+  const _DevicesPage({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) => _PageFrame(
+    title: '设备与驱动',
+    subtitle: 'SDL 运行时、已发现手柄与 ViGEmBus 驱动状态',
+    trailing: _SecondaryButton(
+      icon: Icons.refresh,
+      label: '重新检测',
+      onPressed: () {
+        viewModel.refreshVirtualControllerRuntime();
+        viewModel.refreshInputDevices();
+      },
+    ),
+    children: [
+      _AdaptiveColumns(
+        minColumnWidth: 430,
+        children: [
+          _RuntimePanel(viewModel: viewModel),
+          _VirtualControllerPanel(viewModel: viewModel),
+        ],
+      ),
+      const SizedBox(height: 16),
+      _DevicePanel(viewModel: viewModel, detailed: false),
+      const SizedBox(height: 16),
+      const _DriverFlowPanel(),
+    ],
+  );
+}
+
+class _DiagnosticsPage extends StatelessWidget {
+  const _DiagnosticsPage({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) => _PageFrame(
+    title: '链路诊断',
+    subtitle: '低频快照  ·  输入采样与传输在原生后台线程完成',
+    trailing: _SecondaryButton(icon: Icons.refresh, label: '刷新快照', onPressed: () {}),
+    children: [
+      _AdaptiveColumns(
+        minColumnWidth: 460,
+        children: [
+          _DiagnosticSummary(viewModel: viewModel),
+          _SessionStats(viewModel: viewModel),
+        ],
+      ),
+      const SizedBox(height: 16),
+      _AdaptiveColumns(
+        minColumnWidth: 560,
+        children: [
+          _RawInputPanel(
+            snapshot:
+                viewModel.inputCaptureSnapshot ?? _sessionSnapshot(viewModel.lanSessionStatus),
+          ),
+          const _DataPolicyPanel(),
+        ],
+      ),
+    ],
+  );
+}
+
+class _ClientConnectionPanel extends StatelessWidget {
+  const _ClientConnectionPanel({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final devices = viewModel.inputDevices;
+    final selected = devices.firstOrNull;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _PanelHeader(title: '连接目标', caption: 'TCP 控制 + UDP 状态  ·  端口 26760'),
+          const SizedBox(height: 18),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final address = TextFormField(
+                key: const Key('lan-server-address'),
+                initialValue: viewModel.serverAddress,
+                onChanged: viewModel.setServerAddress,
+                decoration: const InputDecoration(
+                  labelText: '电脑 IPv4 地址 / 主机名',
+                  hintText: '192.168.1.10',
+                ),
+              );
+              final pairing = TextFormField(
+                initialValue: viewModel.pairingKey.toString().padLeft(4, '0'),
+                onChanged: viewModel.setPairingKey,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '配对密钥'),
+              );
+              if (constraints.maxWidth > 520) {
+                return Row(
+                  children: [
+                    Expanded(flex: 3, child: address),
+                    const SizedBox(width: 14),
+                    Expanded(child: pairing),
+                  ],
+                );
+              }
+              return Column(children: [address, const SizedBox(height: 14), pairing]);
+            },
+          ),
+          const SizedBox(height: 16),
+          if (viewModel.lanSessionStatus?.connected == true) ...[
+            Text(
+              '已连接 ${viewModel.lanSessionStatus!.peerAddress} · '
+              '发送 ${viewModel.lanSessionStatus!.sentPacketCount}',
+              style: const TextStyle(color: _success, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              if (viewModel.lanClientDeviceId != null)
+                _DangerButton(
+                  key: const Key('stop-lan-client'),
+                  label: '断开连接',
+                  onPressed: viewModel.stopLanClient,
+                )
+              else
+                _PrimaryButton(
+                  key: Key('lan-client-device-${selected?.instanceId ?? 0}'),
+                  icon: Icons.link,
+                  label: '连接到电脑',
+                  onPressed: selected == null ? null : () => viewModel.startLanClient(selected),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const _Notice(text: '可信 LAN · 未加密 · 配对码仅防止误连，不可用于互联网或公共网络'),
+        ],
       ),
     );
   }
 }
 
-class _VirtualControllerCard extends StatelessWidget {
-  const _VirtualControllerCard({required this.viewModel});
+class _ServerPairingPanel extends StatelessWidget {
+  const _ServerPairingPanel({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) => _Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _PanelHeader(title: '配对密钥', badge: '已启用'),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: _surfaceLow,
+            border: Border.all(color: _accentDark),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            (viewModel.serverPairingCode ?? '----').split('').join('   '),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: _accent,
+              fontSize: 28,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 4,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: _SecondaryButton(
+            icon: Icons.refresh,
+            label: '更换密钥',
+            onPressed: viewModel.regenerateServerPairingCode,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DevicePanel extends StatelessWidget {
+  const _DevicePanel({required this.viewModel, required this.detailed});
+
+  final HomeViewModel viewModel;
+  final bool detailed;
+
+  @override
+  Widget build(BuildContext context) {
+    final runtime = viewModel.inputRuntime;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeader(
+            title: detailed ? '实体手柄' : '已发现的标准手柄',
+            badge: runtime?.available == true ? 'SDL 正常' : 'SDL 不可用',
+          ),
+          const SizedBox(height: 8),
+          Text(
+            runtime?.available == true
+                ? 'SDL ${runtime!.version} · 原生 250 Hz 采样，界面默认显示 1 Hz 省电快照'
+                : (runtime?.error ?? 'SDL 运行时未加载'),
+            style: const TextStyle(color: _muted, fontSize: 12),
+          ),
+          const SizedBox(height: 14),
+          if (viewModel.isLoadingInputDevices)
+            const _Notice(text: '正在扫描标准手柄…')
+          else if (viewModel.inputDevices.isEmpty)
+            _EmptyState(onRefresh: viewModel.refreshInputDevices)
+          else
+            for (final device in viewModel.inputDevices) ...[
+              _DeviceTile(device: device, viewModel: viewModel, detailed: detailed),
+              if (device != viewModel.inputDevices.last) const Divider(color: _border),
+            ],
+          if (viewModel.inputError != null) ...[
+            const SizedBox(height: 12),
+            Text('${viewModel.inputError}', style: const TextStyle(color: _accent)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DeviceTile extends StatelessWidget {
+  const _DeviceTile({required this.device, required this.viewModel, required this.detailed});
+
+  final InputDevice device;
+  final HomeViewModel viewModel;
+  final bool detailed;
+
+  @override
+  Widget build(BuildContext context) {
+    final captureActive = viewModel.capturedDeviceId == device.instanceId;
+    final bridgeActive = viewModel.bridgedDeviceId == device.instanceId;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 10,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    device.isRogAllyX ? 'ROG Ally X' : device.name,
+                    style: const TextStyle(color: _text, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'VID ${_hex4(device.vendorId)} · PID ${_hex4(device.productId)}',
+                    style: const TextStyle(color: _muted, fontFamily: 'MiSans', fontSize: 12),
+                  ),
+                ],
+              ),
+              const _StatusBadge(label: '已连接', positive: true),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            device.path,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _muted, fontSize: 11),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              const _SmallChip('标准按键'),
+              if (device.supportsAnalogTriggers) const _SmallChip('双扳机'),
+              const _SmallChip('双摇杆'),
+              if (device.supportsRumble) const _SmallChip('震动'),
+            ],
+          ),
+          if (detailed) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 9,
+              runSpacing: 9,
+              children: [
+                captureActive
+                    ? _DangerButton(
+                        key: const Key('stop-input-capture'),
+                        label: '停止采样',
+                        onPressed: viewModel.stopInputCapture,
+                      )
+                    : _SecondaryButton(
+                        key: Key('capture-device-${device.instanceId}'),
+                        icon: Icons.monitor_heart_outlined,
+                        label: '诊断采样',
+                        onPressed: () => viewModel.startInputCapture(device),
+                      ),
+                bridgeActive
+                    ? _DangerButton(
+                        key: const Key('stop-local-bridge'),
+                        label: '停止本机桥接',
+                        onPressed: viewModel.stopLocalBridge,
+                      )
+                    : _SecondaryButton(
+                        key: Key('bridge-device-${device.instanceId}'),
+                        icon: Icons.swap_horiz,
+                        label: '本机桥接',
+                        onPressed: viewModel.virtualControllerRuntime?.available == true
+                            ? () => viewModel.startLocalBridge(device)
+                            : null,
+                      ),
+              ],
+            ),
+          ],
+          if (captureActive && viewModel.inputCaptureSnapshot != null) ...[
+            const SizedBox(height: 14),
+            _RawInputPanel(
+              key: const Key('input-capture-status'),
+              snapshot: viewModel.inputCaptureSnapshot,
+            ),
+          ],
+          if (bridgeActive && viewModel.localBridgeSnapshot != null) ...[
+            const SizedBox(height: 14),
+            _LocalBridgeStatus(viewModel: viewModel),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LocalBridgeStatus extends StatelessWidget {
+  const _LocalBridgeStatus({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = viewModel.localBridgeSnapshot!;
+    return Container(
+      key: const Key('local-bridge-status'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: _surfaceLow, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '本机 SDL → ViGEm · ${snapshot.sampleCount} 个样本',
+            style: const TextStyle(color: _text, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'LT ${snapshot.leftTrigger} · RT ${snapshot.rightTrigger} · 震动回调 ${snapshot.rumbleCount} 次',
+            style: const TextStyle(color: _muted),
+          ),
+          Text(
+            '${snapshot.leftTrigger}',
+            style: const TextStyle(color: _text, fontFamily: 'MiSans'),
+          ),
+          Text(
+            '低频 ${snapshot.lowFrequencyMotor} · 高频 ${snapshot.highFrequencyMotor}',
+            style: const TextStyle(color: _muted),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '本机桥接会让实体与虚拟手柄同时可见，仅用于硬件诊断；局域网模式不会在掌机创建虚拟手柄。',
+            style: TextStyle(color: _warning, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VirtualControllerPanel extends StatelessWidget {
+  const _VirtualControllerPanel({required this.viewModel});
 
   final HomeViewModel viewModel;
 
@@ -767,121 +1147,384 @@ class _VirtualControllerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final runtime = viewModel.virtualControllerRuntime;
     final available = runtime?.available == true;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              available ? Icons.gamepad_rounded : Icons.error_outline_rounded,
-              color: available ? const Color(0xff5eead4) : const Color(0xffff8fa3),
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeader(title: 'ViGEmBus', badge: available ? '可用' : '不可用'),
+          const SizedBox(height: 14),
+          const Text(
+            'ViGEm 虚拟 Xbox 360 后端',
+            style: TextStyle(color: _text, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            available
+                ? 'ViGEmBus 已连接，可创建单个 X360 target 并接收双马达震动。'
+                : (runtime?.error ?? 'ViGEmBus 驱动未就绪。'),
+            style: const TextStyle(color: _muted, height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          if (!available)
+            const Text(
+              '安装器下载后会校验固定 SHA-256，再由 Windows UAC 与官方安装界面确认。',
+              style: TextStyle(color: _warning, fontSize: 12),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'ViGEm 虚拟 Xbox 360 后端',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    runtime == null
-                        ? '驱动状态未知'
-                        : available
-                        ? 'ViGEmBus 已连接，可创建单个 X360 target 并接收双马达震动。'
-                        : 'ViGEmBus 不可用：${runtime.error} '
-                              '(0x${_hex(runtime.resultCode, 8)})',
-                    key: const Key('server-vigem-status'),
-                  ),
-                  _VigemInstallerControls(
-                    viewModel: viewModel,
-                    keyPrefix: 'server',
-                  ),
-                ],
-              ),
+          if (viewModel.vigemInstallStatus != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              viewModel.vigemInstallStatus!,
+              style: const TextStyle(color: _success, fontSize: 12),
             ),
           ],
-        ),
+          if (viewModel.vigemInstallError != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              '${viewModel.vigemInstallError}',
+              style: const TextStyle(color: _accent, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: [
+              _SecondaryButton(
+                key: const Key('refresh-vigem-server'),
+                icon: Icons.refresh,
+                label: '检查驱动',
+                onPressed: viewModel.refreshVirtualControllerRuntime,
+              ),
+              if (!available)
+                _PrimaryButton(
+                  key: const Key('install-vigem-server'),
+                  icon: Icons.download_outlined,
+                  label: viewModel.isInstallingVigemBus ? '正在下载…' : '下载并启动官方安装器',
+                  onPressed: viewModel.isInstallingVigemBus ? null : viewModel.installVigemBus,
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _VigemInstallerControls extends StatelessWidget {
-  const _VigemInstallerControls({
-    required this.viewModel,
-    required this.keyPrefix,
-  });
+class _VirtualControllerSummary extends StatelessWidget {
+  const _VirtualControllerSummary({required this.viewModel});
 
   final HomeViewModel viewModel;
-  final String keyPrefix;
 
   @override
   Widget build(BuildContext context) {
-    final unavailable = viewModel.virtualControllerRuntime?.available == false;
-    final status = viewModel.vigemInstallStatus;
-    final error = viewModel.vigemInstallError;
-    if (!unavailable && status == null && error == null) {
-      return const SizedBox.shrink();
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 12),
+    final available = viewModel.virtualControllerRuntime?.available == true;
+    return _Panel(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (unavailable) ...[
-            const Text(
-              '可下载官方最终版 ViGEmBus 1.22.0。应用会校验固定 SHA-256，'
-              '随后显示标准 Windows UAC；不会静默安装或捆绑驱动。',
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                FilledButton.icon(
-                  key: Key('install-vigem-$keyPrefix'),
-                  onPressed: viewModel.isInstallingVigemBus ? null : viewModel.installVigemBus,
-                  icon: viewModel.isInstallingVigemBus
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.download_rounded),
-                  label: Text(
-                    viewModel.isInstallingVigemBus ? '正在准备安装器' : '安装 ViGEmBus 1.22.0',
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: Key('refresh-vigem-$keyPrefix'),
-                  onPressed: viewModel.isInstallingVigemBus
-                      ? null
-                      : viewModel.refreshVirtualControllerRuntime,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('重新检测'),
-                ),
-              ],
-            ),
+          _PanelHeader(title: '虚拟 Xbox 360', badge: available ? '运行中' : '不可用'),
+          const SizedBox(height: 16),
+          _InlineMetric(
+            label: 'ViGEmBus 驱动',
+            value: available ? '可用' : '未连接',
+            positive: available,
+          ),
+          const SizedBox(height: 10),
+          _InlineMetric(label: '虚拟手柄', value: available ? '就绪 · X360 #1' : '—'),
+          const SizedBox(height: 10),
+          _InlineMetric(
+            label: '双马达震动回传',
+            value: available ? '正常' : '—',
+            positive: available,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RuntimePanel extends StatelessWidget {
+  const _RuntimePanel({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final runtime = viewModel.inputRuntime;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _PanelHeader(title: '运行时信息'),
+          const SizedBox(height: 16),
+          _Metric(
+            label: 'SDL 3 运行时',
+            value: runtime?.version ?? '未加载',
+            positive: runtime?.available == true,
+          ),
+          const SizedBox(height: 10),
+          _Metric(
+            label: '原生核心 ABI',
+            value: viewModel.coreInfo?.abiVersion.toString() ?? '异常',
+            positive: viewModel.coreInfo?.abiVersion == 1,
+          ),
+          const SizedBox(height: 10),
+          _Metric(label: '构建信息', value: viewModel.coreInfo?.buildInfo ?? '—'),
+          const SizedBox(height: 10),
+          const _Metric(label: '构建钩子', value: 'hook/build.dart 已启用'),
+        ],
+      ),
+    );
+  }
+}
+
+class _DriverFlowPanel extends StatelessWidget {
+  const _DriverFlowPanel();
+
+  @override
+  Widget build(BuildContext context) => const _Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelHeader(title: '驱动安装流程', caption: '全程由用户主导，不静默修改系统'),
+        SizedBox(height: 22),
+        Wrap(
+          spacing: 22,
+          runSpacing: 18,
+          children: [
+            _FlowStep('01', '检查驱动', '探测 ViGEmBus 状态'),
+            _FlowStep('02', '用户点击下载', '获取官方安装包'),
+            _FlowStep('03', 'SHA-256 校验', '校验失败即中止'),
+            _FlowStep('04', 'UAC 官方安装器', 'Windows 弹窗确认'),
+            _FlowStep('05', '重新检测', '确认虚拟总线可用'),
           ],
-          if (status != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              status,
-              key: Key('vigem-install-status-$keyPrefix'),
-              style: const TextStyle(color: Color(0xfffde68a)),
+        ),
+        SizedBox(height: 18),
+        _Notice(text: '不自动安装驱动 · 不捆绑驱动 · 不修改系统输入隐藏设置'),
+      ],
+    ),
+  );
+}
+
+class _FlowStep extends StatelessWidget {
+  const _FlowStep(this.number, this.title, this.subtitle);
+  final String number;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 200,
+    child: Row(
+      children: [
+        CircleAvatar(
+          radius: 18,
+          backgroundColor: _accentDark,
+          child: Text(number, style: const TextStyle(color: _accent, fontSize: 11)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(color: _text, fontWeight: FontWeight.w700, fontSize: 12),
+              ),
+              Text(subtitle, style: const TextStyle(color: _muted, fontSize: 10)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DiagnosticSummary extends StatelessWidget {
+  const _DiagnosticSummary({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final diagnostic = viewModel.diagnostic;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _PanelHeader(title: '本机自检'),
+          const SizedBox(height: 12),
+          const Text('SDL → ViGEm 本机环回，验证采样、虚拟手柄提交与震动回路。', style: TextStyle(color: _muted)),
+          const SizedBox(height: 14),
+          Text(
+            diagnostic == null
+                ? '尚未运行'
+                : '自检通过 · ${diagnostic.elapsedMilliseconds} ms · ${diagnostic.acceptedStateCount} 个状态 · ${diagnostic.neutralizationCount} 次安全归零',
+            style: TextStyle(
+              color: diagnostic == null ? _muted : _success,
+              fontWeight: FontWeight.w700,
             ),
+          ),
+          if (viewModel.diagnosticError != null) ...[
+            const SizedBox(height: 8),
+            Text('${viewModel.diagnosticError}', style: const TextStyle(color: _accent)),
           ],
-          if (error != null) ...[
-            const SizedBox(height: 10),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _PrimaryButton(
+              key: const Key('run-loopback-diagnostic'),
+              icon: Icons.play_arrow,
+              label: viewModel.isRunningDiagnostic ? '正在自检…' : '运行自检',
+              onPressed: viewModel.isRunningDiagnostic ? null : viewModel.runLoopbackDiagnostic,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SessionStats extends StatelessWidget {
+  const _SessionStats({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = viewModel.lanSessionStatus;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _PanelHeader(title: '局域网会话统计'),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 44,
+            runSpacing: 18,
+            children: [
+              _Metric(label: '发送包', value: '${status?.sentPacketCount ?? 0}'),
+              _Metric(label: '接收包', value: '${status?.receivedPacketCount ?? 0}'),
+              _Metric(label: '丢弃包', value: '${status?.droppedPacketCount ?? 0}', warning: true),
+              _Metric(label: 'sequence', value: status == null ? '—' : '#${status.latestSequence}'),
+              _Metric(label: '归零次数', value: '${status?.neutralizationCount ?? 0}'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SafetySummary extends StatelessWidget {
+  const _SafetySummary({required this.viewModel});
+
+  final HomeViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = viewModel.lanSessionStatus;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeader(title: '安全释放', badge: status?.connected == true ? '看门狗运行中' : '待命'),
+          const SizedBox(height: 16),
+          const _InlineMetric(label: '输入看门狗', value: '100 ms'),
+          const SizedBox(height: 10),
+          _InlineMetric(label: '最近归零次数', value: '${status?.neutralizationCount ?? 0}'),
+          const SizedBox(height: 10),
+          _InlineMetric(
+            label: '最后一次归零原因',
+            value: status == null ? '—' : '心跳超时',
+            warning: status != null,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            '断线、心跳超时、停止或异常时，自动释放全部按键并将虚拟手柄归零。',
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RumblePanel extends StatelessWidget {
+  const _RumblePanel({required this.status});
+
+  final LanSessionStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final low = (status?.lowFrequencyMotor ?? 0) / 65535;
+    final high = (status?.highFrequencyMotor ?? 0) / 65535;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeader(title: '震动回传', badge: status?.rumbleCount != null ? '回传中' : '待命'),
+          const SizedBox(height: 18),
+          _ProgressMetric(label: '左马达', value: low),
+          const SizedBox(height: 14),
+          _ProgressMetric(label: '右马达', value: high),
+          const SizedBox(height: 18),
+          _Metric(label: '回调次数', value: '${status?.rumbleCount ?? 0}'),
+          const SizedBox(height: 10),
+          _Metric(
+            label: '反馈通道',
+            value: status?.connected == true ? 'TCP · 已连接' : '待命',
+            positive: status?.connected == true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RawInputPanel extends StatelessWidget {
+  const _RawInputPanel({super.key, required this.snapshot});
+
+  final InputCaptureSnapshot? snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = snapshot;
+    return _Panel(
+      nested: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeader(title: '手柄原始输入诊断', caption: s == null ? '等待采样' : '${s.sampleCount} 个原生样本'),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: _surfaceLow, borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              s == null
+                  ? 'buttons  —\ntriggers —\nsticks   —\nsamples  —'
+                  : 'buttons  0x${s.buttonFlags.toRadixString(16).padLeft(4, '0')}\ntriggers LT ${s.leftTrigger}   RT ${s.rightTrigger}\nsticks   LX ${s.leftStickX}   LY ${s.leftStickY}   RX ${s.rightStickX}   RY ${s.rightStickY}\nsamples  ${s.sampleCount}/s',
+              style: const TextStyle(
+                color: _accent,
+                fontFamily: 'MiSans',
+                height: 1.6,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          if (s != null) ...[
+            const SizedBox(height: 12),
             Text(
-              'ViGEmBus 安装失败：$error',
-              key: Key('vigem-install-error-$keyPrefix'),
-              style: const TextStyle(color: Color(0xffff8fa3)),
+              '${s.leftTrigger}',
+              style: const TextStyle(color: _text, fontFamily: 'MiSans'),
+            ),
+            Text(
+              'LT 0..${s.leftTriggerMax} · RT 0..${s.rightTriggerMax}',
+              style: const TextStyle(color: _muted, fontSize: 12),
+            ),
+            Text(
+              'LX ${s.leftStickXMin}..${s.leftStickXMax} · LY ${s.leftStickYMin}..${s.leftStickYMax}',
+              style: const TextStyle(color: _muted, fontSize: 12),
             ),
           ],
         ],
@@ -890,264 +1533,508 @@ class _VigemInstallerControls extends StatelessWidget {
   }
 }
 
-class _LocalBridgePanel extends StatelessWidget {
-  const _LocalBridgePanel({required this.snapshot});
-
-  final LocalBridgeSnapshot snapshot;
+class _DataPolicyPanel extends StatelessWidget {
+  const _DataPolicyPanel();
 
   @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xff17140a),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xfffbbf24)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '本机 SDL → ViGEm · ${snapshot.sampleCount} 个样本 · '
-              '${snapshot.state}',
-              key: const Key('local-bridge-status'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              '本机桥接会让实体与虚拟手柄同时可见，仅用于硬件诊断；'
-              '局域网模式不会在掌机创建虚拟手柄。',
-              style: TextStyle(color: Color(0xfffde68a)),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _RawMetric(
-                  label: 'Buttons',
-                  value: '0x${_hex(snapshot.buttonFlags, 8)}',
-                ),
-                _RawMetric(label: 'LT', value: '${snapshot.leftTrigger}'),
-                _RawMetric(label: 'RT', value: '${snapshot.rightTrigger}'),
-                _RawMetric(label: 'LX', value: '${snapshot.leftStickX}'),
-                _RawMetric(label: 'LY', value: '${snapshot.leftStickY}'),
-                _RawMetric(label: 'RX', value: '${snapshot.rightStickX}'),
-                _RawMetric(label: 'RY', value: '${snapshot.rightStickY}'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '震动回调 ${snapshot.rumbleCount} 次 · '
-              '低频 ${snapshot.lowFrequencyMotor} · '
-              '高频 ${snapshot.highFrequencyMotor}',
-              key: const Key('local-bridge-rumble'),
-              style: const TextStyle(fontFamily: 'Consolas'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CapabilityChip extends StatelessWidget {
-  const _CapabilityChip({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.06),
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      child: Text(label, style: Theme.of(context).textTheme.labelMedium),
+  Widget build(BuildContext context) => const _Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelHeader(title: '数据处理说明'),
+        SizedBox(height: 16),
+        _Notice(text: '无应用层处理：无死区、无响应曲线、无平滑；Y 轴仅做坐标方向转换，其余原样透传。'),
+        SizedBox(height: 12),
+        _Notice(text: '低频快照显示：UI 仅显示低频快照；输入采样、网络传输与虚拟手柄提交均在原生后台线程完成，不经过 Flutter UI 线程。'),
+      ],
     ),
   );
 }
 
-class _RawCapturePanel extends StatelessWidget {
-  const _RawCapturePanel({required this.snapshot});
-
-  final InputCaptureSnapshot snapshot;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xff071a19),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xff2dd4bf)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '原始状态 · ${snapshot.sampleCount} 个原生样本 · ${snapshot.state}',
-              key: const Key('input-capture-status'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _RawMetric(label: 'Buttons', value: '0x${_hex(snapshot.buttonFlags, 8)}'),
-                _RawMetric(label: 'LT', value: '${snapshot.leftTrigger}'),
-                _RawMetric(label: 'RT', value: '${snapshot.rightTrigger}'),
-                _RawMetric(label: 'LX', value: '${snapshot.leftStickX}'),
-                _RawMetric(label: 'LY', value: '${snapshot.leftStickY}'),
-                _RawMetric(label: 'RX', value: '${snapshot.rightStickX}'),
-                _RawMetric(label: 'RY', value: '${snapshot.rightStickY}'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '观察范围  LT 0..${snapshot.leftTriggerMax}  '
-              'RT 0..${snapshot.rightTriggerMax}\n'
-              'LX ${snapshot.leftStickXMin}..${snapshot.leftStickXMax}  '
-              'LY ${snapshot.leftStickYMin}..${snapshot.leftStickYMax}\n'
-              'RX ${snapshot.rightStickXMin}..${snapshot.rightStickXMax}  '
-              'RY ${snapshot.rightStickYMin}..${snapshot.rightStickYMax}\n'
-              '已见按键 0x${_hex(snapshot.observedButtonFlags, 8)}',
-              key: const Key('input-capture-ranges'),
-              style: const TextStyle(fontFamily: 'Consolas', height: 1.5),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RawMetric extends StatelessWidget {
-  const _RawMetric({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 105,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.black26,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(9),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
-            const SizedBox(height: 3),
-            Text(value, style: const TextStyle(fontFamily: 'Consolas')),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-String _hex(int value, int width) => value.toRadixString(16).toUpperCase().padLeft(width, '0');
-
-class _LoopbackDiagnosticCard extends StatelessWidget {
-  const _LoopbackDiagnosticCard({required this.viewModel});
-
+class _FooterStatus extends StatelessWidget {
+  const _FooterStatus({required this.viewModel});
   final HomeViewModel viewModel;
 
   @override
-  Widget build(BuildContext context) {
-    final result = viewModel.diagnostic;
-    final error = viewModel.diagnosticError;
-    final running = viewModel.isRunningDiagnostic;
-    final Color accent;
-    final String message;
-    if (running) {
-      accent = Theme.of(context).colorScheme.primary;
-      message = '正在验证完整状态传递和输入超时自动归零…';
-    } else if (result != null) {
-      accent = const Color(0xff5eead4);
-      message =
-          '自检通过 · ${result.acceptedStateCount} 个完整状态 · '
-          '${result.neutralizationCount} 次安全归零 · ${result.elapsedMilliseconds} ms';
-    } else if (error != null) {
-      accent = const Color(0xffff8fa3);
-      message = '自检失败：$error';
-    } else {
-      accent = Colors.white54;
-      message = '尚未运行。此测试完全在本机原生核心中完成，不会创建系统虚拟手柄。';
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.health_and_safety_rounded, color: accent),
-                const SizedBox(width: 10),
-                Text('原生链路安全自检', style: Theme.of(context).textTheme.titleMedium),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(message, key: const Key('loopback-diagnostic-status')),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              key: const Key('run-loopback-diagnostic'),
-              onPressed: running ? null : viewModel.runLoopbackDiagnostic,
-              icon: running
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.play_arrow_rounded),
-              label: Text(running ? '正在自检' : '运行本机链路自检'),
-            ),
-          ],
+  Widget build(BuildContext context) => _Panel(
+    child: Row(
+      children: [
+        const Icon(Icons.wifi, size: 16, color: _muted),
+        const SizedBox(width: 8),
+        const Expanded(
+          child: Text(
+            'TCP / UDP 26760   ·   单客户端 · 单实体手柄 · 单虚拟 Xbox 360   ·   不支持音视频/远程桌面/键鼠',
+            style: TextStyle(color: _muted, fontSize: 11),
+          ),
         ),
-      ),
-    );
-  }
+        const Text('界面字体 MiSans', style: TextStyle(color: _muted, fontSize: 10)),
+        const SizedBox(width: 14),
+        _StatusBadge(
+          label: viewModel.coreInfo?.abiVersion == 1 ? '原生 ABI 正常' : '原生 ABI 异常',
+          positive: viewModel.coreInfo?.abiVersion == 1,
+        ),
+      ],
+    ),
+  );
 }
 
-class _SetupStep extends StatelessWidget {
-  const _SetupStep({required this.number, required this.title, required this.description});
-
-  final String number;
-  final String title;
-  final String description;
+class _Panel extends StatelessWidget {
+  const _Panel({super.key, required this.child, this.nested = false});
+  final Widget child;
+  final bool nested;
 
   @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            CircleAvatar(child: Text(number)),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(description, style: const TextStyle(color: Colors.white70)),
-                ],
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.all(nested ? 14 : 20),
+    decoration: BoxDecoration(
+      color: nested ? _surfaceLow : _surface,
+      border: Border.all(color: _border),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: child,
+  );
+}
+
+class _PanelHeader extends StatelessWidget {
+  const _PanelHeader({required this.title, this.badge, this.caption});
+  final String title;
+  final String? badge;
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          title,
+          style: const TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800),
         ),
       ),
+      if (caption != null) Text(caption!, style: const TextStyle(color: _muted, fontSize: 11)),
+      if (badge != null) ...[
+        const SizedBox(width: 10),
+        _StatusBadge(
+          label: badge!,
+          positive: !badge!.contains('不可') && !badge!.contains('待命') && !badge!.contains('未'),
+        ),
+      ],
+    ],
+  );
+}
+
+class _Metric extends StatelessWidget {
+  const _Metric({
+    required this.label,
+    required this.value,
+    this.positive = false,
+    this.warning = false,
+  });
+  final String label;
+  final String value;
+  final bool positive;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(label, style: const TextStyle(color: _muted, fontSize: 11)),
+      const SizedBox(height: 5),
+      Text(
+        value,
+        style: TextStyle(
+          color: positive
+              ? _success
+              : warning
+              ? _warning
+              : _text,
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          fontFamily: 'MiSans',
+        ),
+      ),
+    ],
+  );
+}
+
+class _InlineMetric extends StatelessWidget {
+  const _InlineMetric({
+    required this.label,
+    required this.value,
+    this.positive = false,
+    this.warning = false,
+  });
+
+  final String label;
+  final String value;
+  final bool positive;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Text(label, style: const TextStyle(color: _muted, fontSize: 11)),
+      ),
+      Text(
+        value,
+        textAlign: TextAlign.end,
+        style: TextStyle(
+          color: positive
+              ? _success
+              : warning
+              ? _warning
+              : _text,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          fontFamily: 'MiSans',
+        ),
+      ),
+    ],
+  );
+}
+
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({required this.label, required this.positive, this.icon});
+  final String label;
+  final bool positive;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: positive ? const Color(0xff35451b) : _surfaceLow,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 15, color: positive ? _success : _warning),
+          const SizedBox(width: 6),
+        ] else ...[
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: positive ? _success : _muted, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Text(
+          label,
+          style: TextStyle(
+            color: positive ? _success : _muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AdaptiveColumns extends StatelessWidget {
+  const _AdaptiveColumns({
+    required this.children,
+    required this.minColumnWidth,
+    this.rowHeight,
+  });
+  final List<Widget> children;
+  final double minColumnWidth;
+  final double? rowHeight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = (constraints.maxWidth / minColumnWidth).floor().clamp(1, children.length);
+      if (columns == 1) {
+        return Column(
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              children[i],
+              if (i != children.length - 1) const SizedBox(height: 16),
+            ],
+          ],
+        );
+      }
+      const gap = 16.0;
+      final columnWidth = (constraints.maxWidth - gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final child in children)
+            SizedBox(width: columnWidth, height: rowHeight, child: child),
+        ],
+      );
+    },
+  );
+}
+
+class _Sparkline extends StatelessWidget {
+  const _Sparkline({required this.active});
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 62,
+    child: CustomPaint(painter: _SparklinePainter(active: active)),
+  );
+}
+
+class _SparklinePainter extends CustomPainter {
+  const _SparklinePainter({required this.active});
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = active
+        ? const [
+            0.78,
+            0.38,
+            0.58,
+            0.28,
+            0.52,
+            0.18,
+            0.44,
+            0.68,
+            0.34,
+            0.14,
+            0.54,
+            0.30,
+            0.62,
+            0.34,
+            0.46,
+            0.22,
+          ]
+        : const [0.62, 0.54, 0.58, 0.50, 0.56, 0.52, 0.59, 0.51, 0.55, 0.53];
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final point = Offset(size.width * i / (points.length - 1), size.height * points[i]);
+      if (i == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = _accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
   }
+
+  @override
+  bool shouldRepaint(covariant _SparklinePainter oldDelegate) => oldDelegate.active != active;
+}
+
+class _ProgressMetric extends StatelessWidget {
+  const _ProgressMetric({required this.label, required this.value});
+  final String label;
+  final double value;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      SizedBox(
+        width: 58,
+        child: Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+      ),
+      Expanded(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: LinearProgressIndicator(
+            value: value.clamp(0, 1),
+            minHeight: 7,
+            backgroundColor: _surfaceLow,
+            color: _accent,
+          ),
+        ),
+      ),
+      SizedBox(
+        width: 54,
+        child: Text(
+          '${(value * 100).round()}%',
+          textAlign: TextAlign.end,
+          style: const TextStyle(color: _text, fontFamily: 'MiSans'),
+        ),
+      ),
+    ],
+  );
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: const Color(0xff2b2416),
+      border: Border.all(color: const Color(0xff55451c)),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.shield_outlined, color: _warning, size: 17),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(text, style: const TextStyle(color: _warning, fontSize: 11, height: 1.45)),
+        ),
+      ],
+    ),
+  );
+}
+
+class _SmallChip extends StatelessWidget {
+  const _SmallChip(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(color: _surfaceLow, borderRadius: BorderRadius.circular(20)),
+    child: Text(label, style: const TextStyle(color: _muted, fontSize: 10)),
+  );
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.onRefresh});
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 18),
+    child: Row(
+      children: [
+        const Expanded(
+          child: Text('尚未发现标准手柄。', style: TextStyle(color: _muted)),
+        ),
+        _SecondaryButton(icon: Icons.refresh, label: '重新扫描', onPressed: onRefresh),
+      ],
+    ),
+  );
+}
+
+class _PrimaryButton extends StatelessWidget {
+  const _PrimaryButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      FilledButton.icon(onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label));
+}
+
+class _SecondaryButton extends StatelessWidget {
+  const _SecondaryButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      OutlinedButton.icon(onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label));
+}
+
+class _DangerButton extends StatelessWidget {
+  const _DangerButton({super.key, required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    style: FilledButton.styleFrom(backgroundColor: _accentDark, foregroundColor: _accent),
+    onPressed: onPressed,
+    icon: const Icon(Icons.stop_outlined, size: 18),
+    label: Text(label),
+  );
+}
+
+class _PillButton extends StatelessWidget {
+  const _PillButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.tonalIcon(
+    style: FilledButton.styleFrom(
+      backgroundColor: selected ? _accentDark : _surface,
+      foregroundColor: selected ? _accent : _muted,
+    ),
+    onPressed: onPressed,
+    icon: Icon(icon, size: 17),
+    label: Text(label),
+  );
+}
+
+class _BackButton extends StatelessWidget {
+  const _BackButton({required this.onPressed});
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => _SecondaryButton(
+    key: const Key('back-to-roles'),
+    icon: Icons.arrow_back,
+    label: '返回仪表盘',
+    onPressed: onPressed,
+  );
+}
+
+InputCaptureSnapshot? _sessionSnapshot(LanSessionStatus? status) {
+  if (status == null) return null;
+  return InputCaptureSnapshot(
+    state: status.state,
+    sampleCount: status.latestSequence,
+    buttonFlags: status.buttonFlags,
+    leftTrigger: status.leftTrigger,
+    rightTrigger: status.rightTrigger,
+    leftStickX: status.leftStickX,
+    leftStickY: status.leftStickY,
+    rightStickX: status.rightStickX,
+    rightStickY: status.rightStickY,
+    observedButtonFlags: status.buttonFlags,
+    leftTriggerMax: 65535,
+    rightTriggerMax: 65535,
+    leftStickXMin: -32768,
+    leftStickXMax: 32767,
+    leftStickYMin: -32768,
+    leftStickYMax: 32767,
+    rightStickXMin: -32768,
+    rightStickXMax: 32767,
+    rightStickYMin: -32768,
+    rightStickYMax: 32767,
+  );
+}
+
+String _hex4(int value) => value.toRadixString(16).padLeft(4, '0').toUpperCase();
+
+extension<T> on List<T> {
+  T? get firstOrNull => isEmpty ? null : first;
 }
